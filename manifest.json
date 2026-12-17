@@ -1,0 +1,153 @@
+{
+  "name": "New Releases",
+  "author": "RFLundgren",
+  "version": "0.1.0",
+  "description": "Checks MusicBrainz for every artist in your library and lists the albums and EPs you don't have yet, plus a 'New from your artists' list of recent and upcoming releases. Results are shown in Cirque.",
+  "website": "https://github.com/RFLundgren/navidrome-new-releases",
+  "actions": [
+    {
+      "name": "scanNow",
+      "label": "Scan Now",
+      "description": "Checks every artist on MusicBrainz straight away instead of waiting for the weekly scan. Takes about one second per artist and runs in the background - the server log shows progress."
+    },
+    {
+      "name": "publishNow",
+      "label": "Rebuild Results",
+      "description": "Rebuilds the results from the last scan with the current settings. No MusicBrainz requests."
+    }
+  ],
+  "permissions": {
+    "http": {
+      "reason": "Look up each artist's releases on MusicBrainz (one request a second, only artist and release IDs are sent)",
+      "requiredHosts": [
+        "musicbrainz.org"
+      ]
+    },
+    "subsonicapi": {
+      "reason": "Read the library's artists and albums (getArtists, getArtist, getAlbumList2) and keep each user's Releases-Data playlist up to date (getPlaylists, createPlaylist, updatePlaylist)"
+    },
+    "users": {
+      "reason": "Required alongside subsonicapi - lists the users who get results and the admin the library is read as"
+    },
+    "scheduler": {
+      "reason": "Run the weekly scan and refresh the 'new' list daily"
+    },
+    "taskqueue": {
+      "reason": "Check one artist per background task, spaced to respect MusicBrainz's rate limit",
+      "maxTaskDuration": 300
+    },
+    "kvstore": {
+      "reason": "Keep each artist's MusicBrainz results between scans",
+      "maxSize": "32MB"
+    }
+  },
+  "config": {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "users": {
+          "type": "string",
+          "title": "Users",
+          "description": "Comma-separated usernames who get results. Leave blank for every user. Each user only sees artists from libraries they can access."
+        },
+        "cron": {
+          "type": "string",
+          "title": "Weekly Scan Schedule",
+          "description": "Cron expression in the server's time zone (default: Sundays at 03:00)",
+          "default": "0 3 * * 0"
+        },
+        "newWindowWeeks": {
+          "type": "integer",
+          "title": "New Releases Window (weeks)",
+          "description": "How far back 'New from your artists' looks",
+          "default": 8,
+          "minimum": 1,
+          "maximum": 52
+        },
+        "minAlbums": {
+          "type": "integer",
+          "title": "Minimum Albums Owned",
+          "description": "Only check artists with at least this many albums in your library. Raise it to skip artists you only have one album by.",
+          "default": 1,
+          "minimum": 1
+        },
+        "includeEPs": {
+          "type": "boolean",
+          "title": "Include EPs",
+          "default": true
+        },
+        "includeSingles": {
+          "type": "boolean",
+          "title": "Include Singles",
+          "description": "Turning this on starts a new scan, since singles are only fetched when it is on",
+          "default": false
+        },
+        "includeLive": {
+          "type": "boolean",
+          "title": "Include Live Albums",
+          "default": false
+        },
+        "includeCompilations": {
+          "type": "boolean",
+          "title": "Include Compilations",
+          "description": "Best-ofs and other compilations",
+          "default": false
+        },
+        "includeOther": {
+          "type": "boolean",
+          "title": "Include Other Types",
+          "description": "Soundtracks, remix albums, DJ mixes, demos, interviews and spoken word",
+          "default": false
+        },
+        "includeUpcoming": {
+          "type": "boolean",
+          "title": "Include Upcoming Releases",
+          "description": "Show announced releases with a future date in 'New from your artists'",
+          "default": true
+        },
+        "weightByPlays": {
+          "type": "boolean",
+          "title": "Most-Played Artists First",
+          "description": "Sort artists by how much each user plays them",
+          "default": true
+        }
+      }
+    },
+    "uiSchema": {
+      "type": "VerticalLayout",
+      "elements": [
+        {
+          "type": "HorizontalLayout",
+          "elements": [
+            { "type": "Control", "scope": "#/properties/users" },
+            { "type": "Control", "scope": "#/properties/cron" }
+          ]
+        },
+        {
+          "type": "HorizontalLayout",
+          "elements": [
+            { "type": "Control", "scope": "#/properties/newWindowWeeks" },
+            { "type": "Control", "scope": "#/properties/minAlbums" }
+          ]
+        },
+        {
+          "type": "HorizontalLayout",
+          "elements": [
+            { "type": "Control", "scope": "#/properties/includeEPs" },
+            { "type": "Control", "scope": "#/properties/includeSingles" },
+            { "type": "Control", "scope": "#/properties/includeLive" }
+          ]
+        },
+        {
+          "type": "HorizontalLayout",
+          "elements": [
+            { "type": "Control", "scope": "#/properties/includeCompilations" },
+            { "type": "Control", "scope": "#/properties/includeOther" },
+            { "type": "Control", "scope": "#/properties/includeUpcoming" }
+          ]
+        },
+        { "type": "Control", "scope": "#/properties/weightByPlays" }
+      ]
+    }
+  }
+}
