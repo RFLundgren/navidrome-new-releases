@@ -7,7 +7,7 @@ New Releases is a Navidrome plugin. Once a week it asks [MusicBrainz](https://mu
 - **Missing albums**: albums and EPs by your artists that aren't in your library, artist by artist, with your most-played artists first.
 - **New from your artists**: everything they've released in the last 8 weeks, plus announced albums with a future date.
 
-[Cirque](https://github.com/RFLundgren/Cirque_Release) shows both, with cover art from the Cover Art Archive: a **New from your artists** card on Home and a **Missing albums** section on each artist page.
+[Cirque](https://github.com/RFLundgren/Cirque_Release) (0.1.219 or later) and [Cirque Desktop](https://github.com/RFLundgren/Cirque_Desktop_Release) (1.0.43 or later) show both, with cover art from the Cover Art Archive: a **New from your artists** card on Home and a **Missing albums** section on each artist page.
 
 A playlist can only hold songs you own, so the lists aren't playlists. Like [Pulse](https://github.com/RFLundgren/pulse), the plugin keeps a `Releases-Data` playlist for each user and stores the results as JSON in its comment. Other Subsonic apps just see an empty playlist.
 
@@ -37,17 +37,9 @@ The plugin is one file, `new-releases.ndp`. These steps copy it to the server, s
 
 ### 1. Copy the plugin to the server
 
-On your Windows PC, open PowerShell and run this. Replace `YOURUSER` with your login on the ThinkPad:
+Download `new-releases.ndp` from the [latest release](https://github.com/RFLundgren/navidrome-new-releases/releases/latest) and put it in your Navidrome plugins folder (for a Docker install, the `plugins` folder inside your data volume). Keep the file name `new-releases.ndp`: Navidrome uses it as the plugin's ID, so a renamed copy becomes a separate plugin with its own stored results.
 
-```powershell
-scp "C:\Development\navidrome-new-releases\new-releases.ndp" YOURUSER@192.168.144.53:/srv/docker/navidrome/data/plugins/
-```
-
-Type your ThinkPad password when it asks. With plugin auto-reload on, Navidrome picks the file up within a few seconds. If you have auto-reload off, restart the container on the ThinkPad:
-
-```
-cd /srv/docker/navidrome && docker compose restart navidrome
-```
+With plugin auto-reload on, Navidrome picks the file up within a few seconds. If you have auto-reload off, restart Navidrome.
 
 When you copy a newer version over an old one later, Navidrome unloads the plugin and you need to click **Enable** on its page again. Your settings and stored results are kept.
 
@@ -83,7 +75,7 @@ Click **Save**. Saving reloads the plugin. Changes to anything except Include Si
 
 The first scan starts on its own about 20 seconds after the plugin is enabled. To start one yourself, click **Scan Now** in the **Actions** section of the plugin page. **Rebuild Results** rebuilds the lists from the last scan without asking MusicBrainz again.
 
-To watch progress, on the ThinkPad run:
+To watch progress on a Docker install, run:
 
 ```
 docker logs -f navidrome 2>&1 | grep "New Releases"
