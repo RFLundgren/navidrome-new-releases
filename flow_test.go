@@ -48,8 +48,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 	}
 	clock := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
 	nowFn = func() time.Time { clock = clock.Add(10 * time.Millisecond); return clock }
-	sleepFn = func(d time.Duration) { clock = clock.Add(d) }
-	t.Cleanup(func() { nowFn, sleepFn = time.Now, time.Sleep })
+	t.Cleanup(func() { nowFn = time.Now })
 
 	pdk.PDKMock.On("Log", mock.Anything, mock.Anything).Return().Maybe()
 	dyn(host.ConfigMock.On("Get", mock.Anything), func(a mock.Arguments) mock.Arguments {
@@ -194,13 +193,22 @@ func (f *fakeServer) mb(rawURL string) *host.HTTPResponse {
 	return &host.HTTPResponse{StatusCode: 404, Body: []byte(`{"error":"Not Found"}`)}
 }
 
+// runQueue runs tasks as Navidrome's queue does: a failed one goes to the back and is tried again,
+// up to busyRetries times.
 func (f *fakeServer) runQueue(t *testing.T) {
 	p := &plugin{}
+	attempts := map[string]int32{}
 	for len(f.queued) > 0 {
 		job := f.queued[0]
 		f.queued = f.queued[1:]
-		_, err := p.OnTaskExecute(taskworker.TaskExecuteRequest{QueueName: queueName, Payload: job})
-		require.NoError(t, err)
+		attempts[string(job)]++
+		before := len(host.HTTPMock.Calls)
+		_, err := p.OnTaskExecute(taskworker.TaskExecuteRequest{QueueName: queueName, Payload: job, Attempt: attempts[string(job)]})
+		require.LessOrEqual(t, len(host.HTTPMock.Calls)-before, 1, "a task may send one request")
+		if err != nil {
+			require.LessOrEqual(t, attempts[string(job)], int32(busyRetries), "failed on its last try: %v", err)
+			f.queued = append(f.queued, job)
+		}
 	}
 }
 
@@ -260,21 +268,49 @@ func TestFullScan(t *testing.T) {
 	require.Equal(t, 4, len(f.mbCalls)-calls) // one search per artist, one lineup, the unknown artist check, no release lookup
 }
 
-func TestRequestsAreSpaced(t *testing.T) {
+// A scan by 0.2.0 or earlier may have lost lookups, so it is replaced even while it is running.
+func TestOlderScanIsReplaced(t *testing.T) {
 	f := newFakeServer(t)
-	var stamps []time.Time
+	_, err := startScan(false)
+	require.NoError(t, err)
+	st, _ := loadState()
+	old := st.ID
+	_, err = startScan(false)
+	require.NoError(t, err)
+	st, _ = loadState()
+	require.Equal(t, old, st.ID, "a current scan is left to finish")
+
+	st.Revision = 0
+	saveState(st)
+	host.SchedulerMock.On("ScheduleRecurring", mock.Anything, mock.Anything, mock.Anything).Return("", nil)
+	host.SchedulerMock.On("ScheduleOneTime", int32(20), "scan", oneTimeID).Return("", nil).Once()
+	require.NoError(t, (&plugin{}).OnInit())
+	host.SchedulerMock.AssertExpectations(t)
+	_, err = startScan(false)
+	require.NoError(t, err)
+	st, _ = loadState()
+	require.NotEqual(t, old, st.ID)
+	f.runQueue(t)
+	require.Len(t, f.payload(t, "admin").Lineups, 1)
+}
+
+// The lineup is still read when the release search is busy to the end.
+func TestLineupSurvivesBusyReleases(t *testing.T) {
+	f := newFakeServer(t)
 	dyn(host.HTTPMock.On("Send", mock.Anything), func(a mock.Arguments) mock.Arguments {
-		stamps = append(stamps, nowFn())
-		return mock.Arguments{f.mb(a.Get(0).(host.HTTPRequest).URL), nil}
+		u := a.Get(0).(host.HTTPRequest).URL
+		if strings.Contains(u, "/release-group") {
+			return mock.Arguments{&host.HTTPResponse{StatusCode: 503}, nil}
+		}
+		return mock.Arguments{f.mb(u), nil}
 	})
 	host.HTTPMock.ExpectedCalls = host.HTTPMock.ExpectedCalls[len(host.HTTPMock.ExpectedCalls)-1:]
 	_, err := startScan(false)
 	require.NoError(t, err)
 	f.runQueue(t)
-	require.GreaterOrEqual(t, len(stamps), 3)
-	for i := 1; i < len(stamps); i++ {
-		require.GreaterOrEqual(t, stamps[i].Sub(stamps[i-1]), time.Second, "request %d", i)
-	}
+	require.Len(t, f.payload(t, "admin").Lineups, 1)
+	st, _ := loadState()
+	require.NotZero(t, st.CompletedAt)
 }
 
 func TestStaleTaskIsSkipped(t *testing.T) {

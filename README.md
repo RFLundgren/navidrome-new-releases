@@ -23,14 +23,14 @@ Only MusicBrainz artist and release IDs are sent to musicbrainz.org. No audio, f
 
 ## How it works
 
-1. **Weekly scan** (Sundays at 03:00 server time, and about 20 seconds after you first enable it). The plugin lists the album artists in your library and queues one background check per artist.
+1. **Weekly scan** (Sundays at 03:00 server time, and about 20 seconds after you first enable it). The plugin lists the album artists in your library and queues background checks for each artist, one MusicBrainz request at a time.
 2. **Each check** reads the artist's albums and EPs from MusicBrainz and compares them with the albums you have. Only release groups with at least one official release count, so bootlegs (hundreds of them for some artists) are left out.
    - An album counts as owned if its title matches after edition notes are removed, so `OK Computer (Collector's Edition)` and `OK Computer [2017 Remaster]` both match `OK Computer`.
    - If a title matches nothing but the album is tagged with a MusicBrainz release ID, the plugin looks up that release's release group once and remembers the answer.
 3. **When the last artist is done**, it builds each user's results and writes them to that user's `Releases-Data` playlist. Users only get artists from libraries they can see.
 4. **Every morning** (04:30) it rebuilds the results from the stored scan. No MusicBrainz requests are made, but the 8-week window moves on and upcoming albums become released ones.
 
-The scan takes two to three seconds per artist: roughly 15 to 20 minutes for 400 artists, longer when MusicBrainz is busy (it answers "busy" often at peak times, and the plugin waits and retries). If an artist can't be checked this week, last week's answer is kept.
+The scan takes about four seconds per artist: roughly 25 to 30 minutes for 400 artists, longer when MusicBrainz is busy. It answers "busy" often at peak times. The plugin then carries on with other artists and tries that one again after 20 seconds, and up to six more times over the next 40 minutes. The server log shows each of these as "Task execution failed", which is normal. Results show when the whole scan has finished. If an artist can't be checked this week, last week's answer is kept.
 
 ## Installation
 

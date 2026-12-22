@@ -149,10 +149,9 @@ func buildPayload(records []artistRecord, noMbid []ArtistRef, visible map[string
 			p.ArtistsNotFound = append(p.ArtistsNotFound, ArtistRef{r.ArtistID, r.Name})
 			continue
 		}
-		if r.Error != "" {
-			continue
+		if r.Error == "" { // otherwise the releases are unknown, but the lineup may not be
+			p.Stats.ArtistsChecked++
 		}
-		p.Stats.ArtistsChecked++
 		am := ArtistMissing{ArtistID: r.ArtistID, ArtistName: r.Name, ArtistMbid: r.MBID,
 			OwnedAlbumCount: r.Owned, Plays: weight(r.ArtistID), Missing: []Album{}}
 		for _, g := range r.Groups {

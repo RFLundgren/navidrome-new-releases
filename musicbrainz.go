@@ -14,73 +14,91 @@ import (
 )
 
 const (
-	mbBase      = "https://musicbrainz.org/ws/2/"
-	userAgent   = "NavidromeNewReleases/" + pluginVersion + " ( https://github.com/RFLundgren/navidrome-new-releases )"
-	mbGapMs     = 1100 // MusicBrainz allows one request a second per client; keep a little margin
-	mbPageSize  = 100
-	mbMaxPages  = 5
-	lastCallKey = "nr:mb:last"
+	mbBase    = "https://musicbrainz.org/ws/2/"
+	userAgent = "NavidromeNewReleases/" + pluginVersion + " ( https://github.com/RFLundgren/navidrome-new-releases )"
+	// MusicBrainz allows one request a second per address, shared with Navidrome's own lookups. The
+	// queue spaces task starts, so leave room for one to read the library before it asks.
+	mbGapMs    = 1500
+	mbPageSize = 100
+	mbMaxPages = 5
 	// Various Artists has thousands of release groups and is never "your artist".
 	variousArtistsMBID = "89ad4ac3-39f7-470e-963a-56509c546377"
 )
 
-var errNotFound = errors.New("not found")
-
-// Swapped in tests so they run without waiting.
 var (
-	nowFn   = time.Now
-	sleepFn = time.Sleep
+	errNotFound = errors.New("not found")
+	errLater    = errors.New("waiting for MusicBrainz") // this task has had its request; another task carries on
 )
 
-// throttle waits until at least mbGapMs has passed since the last MusicBrainz request, whichever
-// task or plugin instance made it, then records this one.
-func throttle() {
-	if raw, ok, err := host.KVStoreGet(lastCallKey); err == nil && ok {
-		if last, err := strconv.ParseInt(string(raw), 10, 64); err == nil {
-			if wait := last + mbGapMs - nowFn().UnixMilli(); wait > 0 {
-				if wait > mbGapMs {
-					wait = mbGapMs // a clock jump must not stall the task
-				}
-				sleepFn(time.Duration(wait) * time.Millisecond)
-			}
-		}
-	}
-	_ = host.KVStoreSet(lastCallKey, []byte(strconv.FormatInt(nowFn().UnixMilli(), 10)))
+var nowFn = time.Now // swapped in tests
+
+// Kept in place of an answer when there is none to keep.
+const (
+	answerNotFound = "404"
+	answerGaveUp   = "busy"
+)
+
+// lookups is what one background task may ask MusicBrainz: a single request. Sleeping does nothing
+// inside Navidrome's plugin sandbox, so the only real pause is the one the task queue leaves between
+// tasks. An artist needing several requests takes several tasks, each handed the earlier answers.
+type lookups struct {
+	answers map[string]string // API path -> decoded and trimmed JSON, or one of the constants above
+	lastTry bool              // the queue won't run this task again, so a busy answer is final
+	sent    bool
+	more    bool // another request is needed
+	busy    bool // MusicBrainz turned the request away and it should be tried again later
 }
 
-// mbGet fetches a MusicBrainz API path and decodes the JSON into out. "Busy" (503) and rate-limit
-// (429) answers are retried with growing pauses.
+// waiting reports whether the artist can't be finished in this task.
+func (t *lookups) waiting() bool { return t.more || t.busy }
+
+var current = &lookups{answers: map[string]string{}}
+
+// mbGet decodes the JSON at a MusicBrainz API path into out, from the answers an earlier task
+// passed on or with this task's one request. It returns errLater when the answer has to wait.
 func mbGet(path string, out any) error {
-	var lastErr error
-	for attempt := 0; attempt < 6; attempt++ {
-		if attempt > 0 {
-			sleepFn(time.Duration(attempt*3) * time.Second) // MusicBrainz answers "busy" often at peak times
-		}
-		throttle()
-		resp, err := host.HTTPSend(host.HTTPRequest{
-			Method: "GET", URL: mbBase + path, TimeoutMs: 20_000,
-			Headers: map[string]string{"User-Agent": userAgent, "Accept": "application/json"},
-		})
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		switch {
-		case resp.StatusCode == 200:
-			if err := json.Unmarshal(resp.Body, out); err != nil {
-				return fmt.Errorf("MusicBrainz: parsing %s: %w", path, err)
-			}
-			return nil
-		case resp.StatusCode == 404 || resp.StatusCode == 400: // 400: a malformed ID in the tags
+	t := current
+	if a, ok := t.answers[path]; ok {
+		switch a {
+		case answerNotFound:
 			return errNotFound
-		case resp.StatusCode == 429 || resp.StatusCode >= 500:
-			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
-			continue
-		default:
-			return fmt.Errorf("MusicBrainz: %s: HTTP %d", path, resp.StatusCode)
+		case answerGaveUp:
+			return fmt.Errorf("MusicBrainz: gave up on %s, it was busy every time", path)
 		}
+		return json.Unmarshal([]byte(a), out)
 	}
-	return fmt.Errorf("MusicBrainz: %s: gave up after retries: %v", path, lastErr)
+	if t.sent {
+		t.more = true
+		return errLater
+	}
+	t.sent = true
+	resp, err := host.HTTPSend(host.HTTPRequest{
+		Method: "GET", URL: mbBase + path, TimeoutMs: 20_000,
+		Headers: map[string]string{"User-Agent": userAgent, "Accept": "application/json"},
+	})
+	switch {
+	case err != nil || resp.StatusCode == 429 || resp.StatusCode >= 500:
+		if !t.lastTry {
+			t.busy = true
+			return errLater
+		}
+		t.answers[path] = answerGaveUp
+		return mbGet(path, out)
+	case resp.StatusCode == 404 || resp.StatusCode == 400: // 400: a malformed ID in the tags
+		t.answers[path] = answerNotFound
+		return errNotFound
+	case resp.StatusCode != 200:
+		return fmt.Errorf("MusicBrainz: %s: HTTP %d", path, resp.StatusCode)
+	}
+	if err := json.Unmarshal(resp.Body, out); err != nil {
+		return fmt.Errorf("MusicBrainz: parsing %s: %w", path, err)
+	}
+	trimmed, err := json.Marshal(out)
+	if err != nil {
+		return err
+	}
+	t.answers[path] = string(trimmed)
+	return nil
 }
 
 type mbReleaseGroup struct {

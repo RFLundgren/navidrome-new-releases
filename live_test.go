@@ -18,7 +18,7 @@ func TestLiveMusicBrainz(t *testing.T) {
 		t.Skip("set NR_LIVE=1 to call musicbrainz.org")
 	}
 	f := newFakeServer(t)
-	nowFn, sleepFn = time.Now, time.Sleep
+	nowFn = time.Now
 	var stamps []time.Time
 	dyn(host.HTTPMock.On("Send", mock.Anything), func(a mock.Arguments) mock.Arguments {
 		r := a.Get(0).(host.HTTPRequest)
@@ -39,7 +39,11 @@ func TestLiveMusicBrainz(t *testing.T) {
 	host.HTTPMock.ExpectedCalls = host.HTTPMock.ExpectedCalls[len(host.HTTPMock.ExpectedCalls)-1:]
 
 	// Radiohead: over 400 album and EP groups, but only about 40 with an official release.
-	groups, err := fetchReleaseGroups("a74b1b7f-71a5-4011-9441-d0b5e4122711", "album|ep")
+	var groups []group
+	err := asTasks(func() (err error) {
+		groups, err = fetchReleaseGroups("a74b1b7f-71a5-4011-9441-d0b5e4122711", "album|ep")
+		return err
+	})
 	require.NoError(t, err)
 	t.Logf("Radiohead: %d release groups", len(groups))
 	require.Greater(t, len(groups), 30)
@@ -56,16 +60,35 @@ func TestLiveMusicBrainz(t *testing.T) {
 	require.GreaterOrEqual(t, studio, 9)
 
 	// A pressing of OK Computer maps to the OK Computer release group.
-	rg, err := releaseGroupOf("1834eae1-741b-3c03-9ca5-0df3decb43ea")
+	var rg string
+	err = asTasks(func() (err error) {
+		rg, err = releaseGroupOf("1834eae1-741b-3c03-9ca5-0df3decb43ea")
+		return err
+	})
 	require.NoError(t, err)
 	require.Equal(t, "b1392450-e666-3926-a536-22c65f834433", rg)
 
 	// Unknown artist ID.
-	_, err = fetchReleaseGroups("00000000-0000-0000-0000-000000000000", "album|ep")
+	err = asTasks(func() error {
+		_, err := fetchReleaseGroups("00000000-0000-0000-0000-000000000000", "album|ep")
+		return err
+	})
 	require.ErrorIs(t, err, errNotFound)
 
 	for i := 1; i < len(stamps); i++ {
 		require.GreaterOrEqual(t, stamps[i].Sub(stamps[i-1]), time.Second)
 	}
 	_ = f
+}
+
+// asTasks repeats fn with a pause between requests, as the task queue does.
+func asTasks(fn func() error) error {
+	answers := map[string]string{}
+	for {
+		current = &lookups{answers: answers}
+		if err := fn(); !current.waiting() {
+			return err
+		}
+		time.Sleep(mbGapMs * time.Millisecond)
+	}
 }

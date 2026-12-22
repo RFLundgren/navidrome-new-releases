@@ -1,14 +1,14 @@
 {
   "name": "New Releases",
   "author": "RFLundgren",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Checks MusicBrainz for every artist in your library and lists the albums and EPs you don't have yet, plus a 'New from your artists' list of recent and upcoming releases, and recent lineup changes. Results are shown in Cirque.",
   "website": "https://github.com/RFLundgren/navidrome-new-releases",
   "actions": [
     {
       "name": "scanNow",
       "label": "Scan Now",
-      "description": "Checks every artist on MusicBrainz straight away instead of waiting for the weekly scan. Takes two to three seconds per artist and runs in the background - the server log shows progress."
+      "description": "Checks every artist on MusicBrainz straight away instead of waiting for the weekly scan. Takes about four seconds per artist, longer when MusicBrainz is busy, and runs in the background - the server log shows progress."
     },
     {
       "name": "publishNow",
@@ -33,7 +33,7 @@
       "reason": "Run the weekly scan and refresh the 'new' list daily"
     },
     "taskqueue": {
-      "reason": "Check one artist per background task, spaced to respect MusicBrainz's rate limit",
+      "reason": "Send one MusicBrainz request per background task, spaced to respect MusicBrainz's rate limit",
       "maxTaskDuration": 300
     },
     "kvstore": {

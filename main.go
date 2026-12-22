@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	pluginVersion = "0.2.0"
+	pluginVersion = "0.2.1"
 	logPrefix     = "New Releases: "
 
 	queueName         = "artists"
@@ -28,6 +28,9 @@ const (
 	dailyCron         = "30 4 * * *"
 	maxLookups        = 15 // release lookups for owned albums whose title matched nothing, per artist per scan
 	staleScanAfter    = 6 * time.Hour
+	busyRetries       = 7      // over about 40 minutes. Raise scanRevision when changing it: queued tasks keep the old limit
+	busyBackoffMs     = 20_000 // doubles each time
+	scanRevision      = 2      // raise it when an update has to scan again
 	errArtistNotFound = "artist not found on MusicBrainz"
 
 	keyScan        = "nr:scan"
@@ -44,6 +47,7 @@ type scanState struct {
 	Remaining   int   `json:"remaining"`
 	Singles     bool  `json:"singles,omitempty"` // singles were fetched (only when Include Singles is on)
 	Lineups     bool  `json:"lineups,omitempty"` // band members were fetched (scans before 0.2.0 didn't)
+	Revision    int   `json:"rev,omitempty"`     // scans before 0.2.1 lost lookups when MusicBrainz was busy
 }
 
 func (s scanState) running(now time.Time) bool {
@@ -59,6 +63,8 @@ type scanArtist struct {
 type artistJob struct {
 	Scan   int64      `json:"scan"`
 	Artist scanArtist `json:"artist"`
+	// MusicBrainz answers that earlier tasks for this artist already have.
+	Answers map[string]string `json:"answers,omitempty"`
 }
 
 func init() {
@@ -73,7 +79,7 @@ type plugin struct{}
 
 func (p *plugin) OnInit() error {
 	if err := host.TaskCreateQueue(queueName, host.QueueConfig{
-		Concurrency: 1, MaxRetries: 1, BackoffMs: 60_000, DelayMs: mbGapMs,
+		Concurrency: 1, MaxRetries: busyRetries, BackoffMs: busyBackoffMs, DelayMs: mbGapMs,
 	}); err != nil {
 		pdk.Log(pdk.LogDebug, logPrefix+"queue not (re)created: "+err.Error())
 	}
@@ -89,7 +95,7 @@ func (p *plugin) OnInit() error {
 	// First install: scan soon. Otherwise republish, so changed settings show without a rescan.
 	st, _ := loadState()
 	next := "publish"
-	if st.ID == 0 || (st.CompletedAt == 0 && !st.running(nowFn())) {
+	if st.ID == 0 || st.Revision < scanRevision || (st.CompletedAt == 0 && !st.running(nowFn())) {
 		next = "scan"
 	} else if st.CompletedAt != 0 && configBool("includeSingles", false) && !st.Singles {
 		next = "scan" // singles were just switched on and the last scan didn't fetch them
@@ -129,16 +135,16 @@ func (p *plugin) OnAction(req action.ActionRequest) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		perArtist := 15 // tenths of a second
+		perArtist := 20 // tenths of a second
 		if configBool("includeLineups", true) {
-			perArtist = 27
+			perArtist = 40
 		}
 		mins := (n*perArtist/10)/60 + 1
 		took := fmt.Sprintf("about %d minutes", mins)
 		if mins == 1 {
 			took = "about a minute"
 		}
-		return fmt.Sprintf("Checking %d artists on MusicBrainz, one a second. This takes %s. "+
+		return fmt.Sprintf("Checking %d artists on MusicBrainz, one request at a time. This takes %s, longer when MusicBrainz is busy. "+
 			"Results show in Cirque when it finishes; the server log shows progress.", n, took), nil
 	case actionPublish:
 		st, _ := loadState()
@@ -162,10 +168,28 @@ func (p *plugin) OnTaskExecute(req taskworker.TaskExecuteRequest) (string, error
 	if err != nil || st.ID != job.Scan || st.CompletedAt != 0 {
 		return "skipped: belongs to an older scan", nil
 	}
+	if job.Answers == nil {
+		job.Answers = map[string]string{}
+	}
+	current = &lookups{answers: job.Answers, lastTry: req.Attempt > busyRetries}
 	rec := checkArtist(job.Artist, releaseTypes(st.Singles))
 	prev, hasPrev := loadRecord(job.Artist.ID)
-	if st.Lineups && rec.Error == "" {
-		rec.Band = checkBand(job.Artist, prev.Band)
+	band := prev.Band
+	if st.Lineups && rec.Error != errArtistNotFound && !current.waiting() {
+		band = checkBand(job.Artist, prev.Band)
+	}
+	if current.busy {
+		return "", fmt.Errorf("MusicBrainz is busy, %s will be tried again", job.Artist.Name)
+	}
+	if current.more {
+		payload, err := json.Marshal(job)
+		if err != nil {
+			return "", err
+		}
+		if _, err := host.TaskEnqueue(queueName, payload); err != nil {
+			return "", fmt.Errorf("queueing the next lookup for %s: %w", job.Artist.Name, err)
+		}
+		return "one answer in, more to ask", nil
 	}
 	if rec.Error != "" && rec.Error != errArtistNotFound {
 		// Keep last week's answer rather than losing the artist over a passing failure.
@@ -174,6 +198,7 @@ func (p *plugin) OnTaskExecute(req taskworker.TaskExecuteRequest) (string, error
 			rec = prev
 		}
 	}
+	rec.Band = band // a lineup can arrive even when the releases didn't
 	if data, err := json.Marshal(rec); err == nil {
 		if err := host.KVStoreSet(keyArtistPref+job.Artist.ID, data); err != nil {
 			pdk.Log(pdk.LogError, logPrefix+"saving "+job.Artist.Name+": "+err.Error())
@@ -210,16 +235,13 @@ func checkArtist(a scanArtist, types string) artistRecord {
 		return rec
 	}
 	unmatched := markOwnedByTitle(groups, owned)
-	lookups := 0
 	for _, o := range unmatched {
 		if o.ReleaseMBID == "" {
 			continue
 		}
-		if lookups >= maxLookups {
+		// Answers so far include the release list itself; the few it takes don't matter here.
+		if len(current.answers) > maxLookups || current.waiting() {
 			break
-		}
-		if _, cached, _ := host.KVStoreGet("nr:rel:" + o.ReleaseMBID); !cached {
-			lookups++
 		}
 		if rg, err := releaseGroupOf(o.ReleaseMBID); err == nil && rg != "" {
 			markOwnedByID(groups, rg)
@@ -236,6 +258,9 @@ func checkBand(a scanArtist, prev *bandInfo) *bandInfo {
 		return prev
 	}
 	b, err := fetchBand(a.MBID)
+	if err == errLater {
+		return prev
+	}
 	if err != nil {
 		pdk.Log(pdk.LogWarn, fmt.Sprintf(logPrefix+"%s: reading the lineup: %s", a.Name, err))
 		return prev
@@ -254,7 +279,7 @@ func releaseTypes(singles bool) string {
 // startScan lists the library artists and queues one MusicBrainz check per artist.
 func startScan(force bool) (int, error) {
 	now := nowFn()
-	if st, _ := loadState(); st.running(now) && !force {
+	if st, _ := loadState(); st.running(now) && !force && st.Revision == scanRevision {
 		pdk.Log(pdk.LogInfo, logPrefix+"a scan is already running, not starting another")
 		return st.Remaining, nil
 	}
@@ -285,7 +310,7 @@ func startScan(force bool) (int, error) {
 		pdk.Log(pdk.LogInfo, fmt.Sprintf(logPrefix+"dropped %d checks left from an earlier scan", n))
 	}
 	st := scanState{ID: now.UnixMilli(), StartedAt: now.UnixMilli(), Total: len(withID), Remaining: len(withID),
-		Singles: configBool("includeSingles", false), Lineups: configBool("includeLineups", true)}
+		Singles: configBool("includeSingles", false), Lineups: configBool("includeLineups", true), Revision: scanRevision}
 	if err := saveJSON(keyScanArtists, withID); err != nil {
 		return 0, err
 	}
