@@ -2,10 +2,11 @@
 
 **Find the albums you're missing, and hear about new ones, from the artists already in your library.**
 
-New Releases is a Navidrome plugin. Once a week it asks [MusicBrainz](https://musicbrainz.org) which albums and EPs each artist in your library has released. Then it builds two lists for every user:
+New Releases is a Navidrome plugin. Once a week it asks [MusicBrainz](https://musicbrainz.org) which albums and EPs each artist in your library has released. Then it builds three lists for every user:
 
 - **Missing albums**: albums and EPs by your artists that aren't in your library, artist by artist, with your most-played artists first.
 - **New from your artists**: everything they've released in the last 8 weeks, plus announced albums with a future date.
+- **Lineup changes**: who joined or left the bands in your library in the last two years, and who MusicBrainz lists in the band now.
 
 [Cirque](https://github.com/RFLundgren/Cirque_Release) (0.1.219 or later) and [Cirque Desktop](https://github.com/RFLundgren/Cirque_Desktop_Release) (1.0.43 or later) show both, with cover art from the Cover Art Archive: a **New from your artists** card on Home and a **Missing albums** section on each artist page.
 
@@ -29,7 +30,7 @@ Only MusicBrainz artist and release IDs are sent to musicbrainz.org. No audio, f
 3. **When the last artist is done**, it builds each user's results and writes them to that user's `Releases-Data` playlist. Users only get artists from libraries they can see.
 4. **Every morning** (04:30) it rebuilds the results from the stored scan. No MusicBrainz requests are made, but the 8-week window moves on and upcoming albums become released ones.
 
-The scan takes about a second per artist: roughly 8 minutes for 400 artists, longer when MusicBrainz is busy (it answers "busy" often at peak times, and the plugin waits and retries). If an artist can't be checked this week, last week's answer is kept.
+The scan takes two to three seconds per artist: roughly 15 to 20 minutes for 400 artists, longer when MusicBrainz is busy (it answers "busy" often at peak times, and the plugin waits and retries). If an artist can't be checked this week, last week's answer is kept.
 
 ## Installation
 
@@ -41,7 +42,9 @@ Download `new-releases.ndp` from the [latest release](https://github.com/RFLundg
 
 With plugin auto-reload on, Navidrome picks the file up within a few seconds. If you have auto-reload off, restart Navidrome.
 
-When you copy a newer version over an old one later, Navidrome unloads the plugin and you need to click **Enable** on its page again. Your settings and stored results are kept.
+When you copy a newer version over an old one later, Navidrome unloads the plugin and you need to click **Enable** on its page again. Your settings and stored results are kept. Don't delete the old file first: that deletes both.
+
+After updating from 0.1.0, one scan starts by itself to fetch the lineups.
 
 ### 2. Enable it and give it permissions
 
@@ -67,9 +70,11 @@ On the same page, under **Configuration**:
 | Include Compilations | off | Best-ofs and other compilations. |
 | Include Other Types | off | Soundtracks, remix albums, DJ mixes, demos, interviews and spoken word. |
 | Include Upcoming Releases | on | Show announced albums with a future date. |
+| Include Lineup Changes | on | Look up who is in each band. Adds one MusicBrainz request per artist. Switching it on starts a new scan. |
+| Lineup Changes Window (months) | 24 | How far back lineup changes go. |
 | Most-Played Artists First | on | Sort artists by how much each user plays them. |
 
-Click **Save**. Saving reloads the plugin. Changes to anything except Include Singles show up within a minute, without a new scan.
+Click **Save**. Saving reloads the plugin. Changes to anything except Include Singles and Include Lineup Changes show up within a minute, without a new scan.
 
 ### 4. Run the first scan
 
@@ -112,9 +117,20 @@ Each user's results are in the `comment` of their own playlist named **`Releases
       ]
     }
   ],
+  "lineups": [
+    {
+      "artistId": "…", "artistName": "Battle Beast", "artistMbid": "…",
+      "changes": [
+        { "kind": "joined", "date": "2025-12-16", "name": "Marina La Torraca", "roles": ["lead vocals"] },
+        { "kind": "left", "date": "2025-12-15", "name": "Noora Louhimo", "roles": ["lead vocals"] }
+      ],
+      "current": [ { "name": "Marina La Torraca", "roles": ["lead vocals"], "since": "2025-12-16" } ],
+      "musicBrainzUrl": "https://musicbrainz.org/artist/…/relationships"
+    }
+  ],
   "artistsWithoutMbid": [ { "artistId": "…", "artistName": "…" } ],
   "artistsNotFound": [ { "artistId": "…", "artistName": "…" } ],
-  "stats": { "artistsChecked": 412, "artistsWithMissing": 96, "missingAlbums": 230, "newReleases": 14 }
+  "stats": { "artistsChecked": 412, "artistsWithMissing": 96, "missingAlbums": 230, "newReleases": 14, "lineupChanges": 9 }
 }
 ```
 
@@ -126,6 +142,7 @@ Each user's results are in the `comment` of their own playlist named **`Releases
 | `newWindowDays` | How far back `newReleases` looks. |
 | `newReleases` | Releases in the window and announced future ones, newest date first. `upcoming` is true for a future date, `owned` is true when it's already in the library, so a client can offer to play it. |
 | `missingByArtist` | Artists with at least one album or EP not in the library. Sorted by `artistPlays` (the user's plays, when Most-Played Artists First is on), then by name. `missing` is oldest first. Future releases are not listed here. |
+| `lineups` | Since 0.2.0, and left out when empty. Only bands with a change inside the window, most recent first. `changes` is newest first; `kind` is `joined`, `left` or `disbanded` (no `name`), and clients should ignore kinds they don't know. `left` only means the membership ended: MusicBrainz doesn't say why, and it can be a death, so word it neutrally. `current` is who MusicBrainz lists now, which can be incomplete. `roles` and `since` may be missing, and dates can be `YYYY`. |
 | `artistId` | The Navidrome artist ID, for linking to the artist page (`getArtist`). |
 | `type` | MusicBrainz primary type: `Album`, `EP` or `Single`. `secondaryTypes` (when present) lists `Live`, `Compilation`, `Soundtrack` and so on. |
 | `releaseDate` | First release date: `YYYY-MM-DD`, `YYYY-MM` or `YYYY`, or missing when MusicBrainz has none. |

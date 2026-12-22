@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	pluginVersion = "0.1.0"
+	pluginVersion = "0.2.0"
 	logPrefix     = "New Releases: "
 
 	queueName         = "artists"
@@ -43,6 +43,7 @@ type scanState struct {
 	Total       int   `json:"total"`
 	Remaining   int   `json:"remaining"`
 	Singles     bool  `json:"singles,omitempty"` // singles were fetched (only when Include Singles is on)
+	Lineups     bool  `json:"lineups,omitempty"` // band members were fetched (scans before 0.2.0 didn't)
 }
 
 func (s scanState) running(now time.Time) bool {
@@ -92,6 +93,8 @@ func (p *plugin) OnInit() error {
 		next = "scan"
 	} else if st.CompletedAt != 0 && configBool("includeSingles", false) && !st.Singles {
 		next = "scan" // singles were just switched on and the last scan didn't fetch them
+	} else if st.CompletedAt != 0 && configBool("includeLineups", true) && !st.Lineups {
+		next = "scan" // lineups were just switched on, or this is the first run after updating to 0.2.0
 	} else if st.CompletedAt == 0 {
 		return nil // a scan is under way and will publish when it ends
 	}
@@ -126,7 +129,11 @@ func (p *plugin) OnAction(req action.ActionRequest) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		mins := (n*15/10)/60 + 1
+		perArtist := 15 // tenths of a second
+		if configBool("includeLineups", true) {
+			perArtist = 27
+		}
+		mins := (n*perArtist/10)/60 + 1
 		took := fmt.Sprintf("about %d minutes", mins)
 		if mins == 1 {
 			took = "about a minute"
@@ -156,9 +163,13 @@ func (p *plugin) OnTaskExecute(req taskworker.TaskExecuteRequest) (string, error
 		return "skipped: belongs to an older scan", nil
 	}
 	rec := checkArtist(job.Artist, releaseTypes(st.Singles))
+	prev, hasPrev := loadRecord(job.Artist.ID)
+	if st.Lineups && rec.Error == "" {
+		rec.Band = checkBand(job.Artist, prev.Band)
+	}
 	if rec.Error != "" && rec.Error != errArtistNotFound {
 		// Keep last week's answer rather than losing the artist over a passing failure.
-		if prev, ok := loadRecord(job.Artist.ID); ok && prev.Error == "" {
+		if hasPrev && prev.Error == "" {
 			pdk.Log(pdk.LogWarn, fmt.Sprintf(logPrefix+"%s: %s (keeping the previous result)", job.Artist.Name, rec.Error))
 			rec = prev
 		}
@@ -218,6 +229,20 @@ func checkArtist(a scanArtist, types string) artistRecord {
 	return rec
 }
 
+// checkBand reads the artist's members from MusicBrainz. A solo artist has none and never will, so
+// they are only asked about once. When the lookup fails the previous answer is kept.
+func checkBand(a scanArtist, prev *bandInfo) *bandInfo {
+	if prev != nil && prev.Type == typePerson {
+		return prev
+	}
+	b, err := fetchBand(a.MBID)
+	if err != nil {
+		pdk.Log(pdk.LogWarn, fmt.Sprintf(logPrefix+"%s: reading the lineup: %s", a.Name, err))
+		return prev
+	}
+	return b
+}
+
 // releaseTypes is the MusicBrainz primary-type filter for a scan.
 func releaseTypes(singles bool) string {
 	if singles {
@@ -260,7 +285,7 @@ func startScan(force bool) (int, error) {
 		pdk.Log(pdk.LogInfo, fmt.Sprintf(logPrefix+"dropped %d checks left from an earlier scan", n))
 	}
 	st := scanState{ID: now.UnixMilli(), StartedAt: now.UnixMilli(), Total: len(withID), Remaining: len(withID),
-		Singles: configBool("includeSingles", false)}
+		Singles: configBool("includeSingles", false), Lineups: configBool("includeLineups", true)}
 	if err := saveJSON(keyScanArtists, withID); err != nil {
 		return 0, err
 	}
@@ -346,8 +371,8 @@ func publish(st scanState) error {
 			failed = append(failed, u)
 			continue
 		}
-		pdk.Log(pdk.LogInfo, fmt.Sprintf(logPrefix+"%s: %d new releases, %d missing albums from %d artists (%d KB, playlist %s)",
-			u, p.Stats.NewReleases, p.Stats.MissingAlbums, p.Stats.ArtistsWithMissing, len(data)/1024, id))
+		pdk.Log(pdk.LogInfo, fmt.Sprintf(logPrefix+"%s: %d new releases, %d missing albums from %d artists, %d lineup changes (%d KB, playlist %s)",
+			u, p.Stats.NewReleases, p.Stats.MissingAlbums, p.Stats.ArtistsWithMissing, p.Stats.LineupChanges, len(data)/1024, id))
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("could not publish for %s", strings.Join(failed, ", "))
@@ -390,6 +415,10 @@ func loadOptions() buildOptions {
 	if weeks < 1 {
 		weeks = 1
 	}
+	months := configInt("lineupMonths", 24)
+	if months < 1 {
+		months = 1
+	}
 	return buildOptions{
 		Filter: typeFilter{
 			EPs:          configBool("includeEPs", true),
@@ -401,6 +430,8 @@ func loadOptions() buildOptions {
 		NewWindowDays: int(weeks) * 7,
 		Upcoming:      configBool("includeUpcoming", true),
 		WeightByPlays: configBool("weightByPlays", true),
+		Lineups:       configBool("includeLineups", true),
+		LineupMonths:  int(months),
 	}
 }
 

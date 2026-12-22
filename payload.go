@@ -17,10 +17,12 @@ type artistRecord struct {
 	Groups    []group `json:"g,omitempty"`
 	Error     string  `json:"e,omitempty"`
 	CheckedAt int64   `json:"at"`
+
+	Band *bandInfo `json:"b,omitempty"` // nil when lineups are off or were never fetched
 }
 
 // Payload is the JSON written to each user's Releases-Data playlist comment.
-// RELEASES_CLIENT_INTEGRATION.md in this repo documents it for client apps.
+// The README documents it for client apps.
 type Payload struct {
 	Version            int             `json:"version"`
 	GeneratedAt        string          `json:"generatedAt"`
@@ -28,6 +30,7 @@ type Payload struct {
 	NewWindowDays      int             `json:"newWindowDays"`
 	NewReleases        []NewRelease    `json:"newReleases"`
 	MissingByArtist    []ArtistMissing `json:"missingByArtist"`
+	Lineups            []ArtistLineup  `json:"lineups,omitempty"`
 	ArtistsWithoutMbid []ArtistRef     `json:"artistsWithoutMbid"`
 	ArtistsNotFound    []ArtistRef     `json:"artistsNotFound"`
 	Stats              Stats           `json:"stats"`
@@ -72,6 +75,7 @@ type Stats struct {
 	ArtistsWithMissing int `json:"artistsWithMissing"`
 	MissingAlbums      int `json:"missingAlbums"`
 	NewReleases        int `json:"newReleases"`
+	LineupChanges      int `json:"lineupChanges,omitempty"`
 }
 
 // buildOptions are the settings that shape a payload; none of them need a rescan.
@@ -80,6 +84,8 @@ type buildOptions struct {
 	NewWindowDays int
 	Upcoming      bool
 	WeightByPlays bool
+	Lineups       bool
+	LineupMonths  int // how far back lineup changes go
 }
 
 func toAlbum(g group) Album {
@@ -155,12 +161,20 @@ func buildPayload(records []artistRecord, noMbid []ArtistRef, visible map[string
 			}
 			d, precise, ok := parseDate(g.Date)
 			future := ok && d.After(today)
-			if ok && precise && !d.Before(windowStart) && (!future || opt.Upcoming) {
+			// A bare future year ("2027") is vague, but still an announcement.
+			if ok && (precise || future) && !d.Before(windowStart) && (!future || opt.Upcoming) {
 				p.NewReleases = append(p.NewReleases, NewRelease{ArtistID: r.ArtistID, ArtistName: r.Name,
 					ArtistMbid: r.MBID, Album: toAlbum(g), Upcoming: future, Owned: g.Owned, Plays: weight(r.ArtistID)})
 			}
 			if !g.Owned && !future {
 				am.Missing = append(am.Missing, toAlbum(g))
+			}
+		}
+		if opt.Lineups && r.Band != nil {
+			if changes := r.Band.recentChanges(today.AddDate(0, -opt.LineupMonths, 0)); len(changes) > 0 {
+				p.Lineups = append(p.Lineups, ArtistLineup{ArtistID: r.ArtistID, ArtistName: r.Name, ArtistMbid: r.MBID,
+					Changes: changes, Current: r.Band.current(), MusicBrainzURL: "https://musicbrainz.org/artist/" + r.MBID + "/relationships"})
+				p.Stats.LineupChanges += len(changes)
 			}
 		}
 		if len(am.Missing) > 0 {
@@ -191,6 +205,7 @@ func buildPayload(records []artistRecord, noMbid []ArtistRef, visible map[string
 		}
 		return strings.ToLower(a.ArtistName) < strings.ToLower(b.ArtistName)
 	})
+	sort.SliceStable(p.Lineups, func(i, j int) bool { return p.Lineups[i].Changes[0].Date > p.Lineups[j].Changes[0].Date })
 	byName := func(s []ArtistRef) {
 		sort.SliceStable(s, func(i, j int) bool { return strings.ToLower(s[i].ArtistName) < strings.ToLower(s[j].ArtistName) })
 	}

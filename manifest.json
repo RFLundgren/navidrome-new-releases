@@ -1,14 +1,14 @@
 {
   "name": "New Releases",
   "author": "RFLundgren",
-  "version": "0.1.0",
-  "description": "Checks MusicBrainz for every artist in your library and lists the albums and EPs you don't have yet, plus a 'New from your artists' list of recent and upcoming releases. Results are shown in Cirque.",
+  "version": "0.2.0",
+  "description": "Checks MusicBrainz for every artist in your library and lists the albums and EPs you don't have yet, plus a 'New from your artists' list of recent and upcoming releases, and recent lineup changes. Results are shown in Cirque.",
   "website": "https://github.com/RFLundgren/navidrome-new-releases",
   "actions": [
     {
       "name": "scanNow",
       "label": "Scan Now",
-      "description": "Checks every artist on MusicBrainz straight away instead of waiting for the weekly scan. Takes about one second per artist and runs in the background - the server log shows progress."
+      "description": "Checks every artist on MusicBrainz straight away instead of waiting for the weekly scan. Takes two to three seconds per artist and runs in the background - the server log shows progress."
     },
     {
       "name": "publishNow",
@@ -18,7 +18,7 @@
   ],
   "permissions": {
     "http": {
-      "reason": "Look up each artist's releases on MusicBrainz (one request a second, only artist and release IDs are sent)",
+      "reason": "Look up each artist's releases and band members on MusicBrainz (one request a second, only artist and release IDs are sent)",
       "requiredHosts": [
         "musicbrainz.org"
       ]
@@ -105,6 +105,20 @@
           "description": "Show announced releases with a future date in 'New from your artists'",
           "default": true
         },
+        "includeLineups": {
+          "type": "boolean",
+          "title": "Include Lineup Changes",
+          "description": "Look up who is in each band and show who joined or left. Adds one MusicBrainz request per artist; turning it on starts a new scan.",
+          "default": true
+        },
+        "lineupMonths": {
+          "type": "integer",
+          "title": "Lineup Changes Window (months)",
+          "description": "How far back lineup changes go",
+          "default": 24,
+          "minimum": 1,
+          "maximum": 120
+        },
         "weightByPlays": {
           "type": "boolean",
           "title": "Most-Played Artists First",
@@ -144,6 +158,13 @@
             { "type": "Control", "scope": "#/properties/includeCompilations" },
             { "type": "Control", "scope": "#/properties/includeOther" },
             { "type": "Control", "scope": "#/properties/includeUpcoming" }
+          ]
+        },
+        {
+          "type": "HorizontalLayout",
+          "elements": [
+            { "type": "Control", "scope": "#/properties/includeLineups" },
+            { "type": "Control", "scope": "#/properties/lineupMonths" }
           ]
         },
         { "type": "Control", "scope": "#/properties/weightByPlays" }

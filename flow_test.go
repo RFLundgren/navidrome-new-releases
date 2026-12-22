@@ -36,10 +36,12 @@ type fakeServer struct {
 	busyOnce  bool
 	config    map[string]string
 	userAgent string
+	band      string // what MusicBrainz answers for Radiohead's lineup
+	bandDown  bool
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
-	f := &fakeServer{t: t, kv: map[string][]byte{}, comments: map[string]string{}, busyOnce: true, config: map[string]string{}}
+	f := &fakeServer{t: t, kv: map[string][]byte{}, comments: map[string]string{}, busyOnce: true, config: map[string]string{}, band: radioheadBand}
 	for _, m := range []*mock.Mock{&host.KVStoreMock.Mock, &host.SubsonicAPIMock.Mock, &host.HTTPMock.Mock,
 		&host.TaskMock.Mock, &host.UsersMock.Mock, &host.ConfigMock.Mock, &host.SchedulerMock.Mock, &pdk.PDKMock.Mock} {
 		m.ExpectedCalls, m.Calls = nil, nil
@@ -153,6 +155,10 @@ const radioheadGroups = `{"count":5,"offset":0,"release-groups":[
 	{"id":"rg4","title":"Creep","primary-type":"Single","secondary-types":[],"first-release-date":"1992-09-21"},
 	{"id":"rg5","title":"Brand New","primary-type":"Album","secondary-types":[],"first-release-date":"2026-12-05"}]}`
 
+const radioheadBand = `{"type":"Group","life-span":{"begin":"1985"},"relations":[
+	{"type":"member of band","direction":"backward","begin":"1985","attributes":["lead vocals","original"],"artist":{"id":"p1","name":"Thom Yorke"}},
+	{"type":"member of band","direction":"backward","begin":"2026-11-02","attributes":["drums (drum set)"],"artist":{"id":"p2","name":"New Drummer"}}]}`
+
 func (f *fakeServer) mb(rawURL string) *host.HTTPResponse {
 	f.mbCalls = append(f.mbCalls, rawURL)
 	u, _ := url.Parse(rawURL)
@@ -177,6 +183,11 @@ func (f *fakeServer) mb(rawURL string) *host.HTTPResponse {
 		return &host.HTTPResponse{StatusCode: 200, Body: body}
 	case strings.HasSuffix(u.Path, "/release-group"):
 		return &host.HTTPResponse{StatusCode: 200, Body: []byte(`{"count":0,"offset":0,"release-groups":[]}`)}
+	case strings.HasSuffix(u.Path, "/artist/"+rhMBID) && u.Query().Get("inc") == "artist-rels":
+		if f.bandDown {
+			return &host.HTTPResponse{StatusCode: 500}
+		}
+		return &host.HTTPResponse{StatusCode: 200, Body: []byte(f.band)}
 	case strings.HasSuffix(u.Path, "/release/rel-ok"):
 		return &host.HTTPResponse{StatusCode: 200, Body: []byte(`{"id":"rel-ok","release-group":{"id":"rg3"}}`)}
 	}
@@ -246,7 +257,7 @@ func TestFullScan(t *testing.T) {
 	_, err = startScan(false)
 	require.NoError(t, err)
 	f.runQueue(t)
-	require.Equal(t, 3, len(f.mbCalls)-calls) // one search per artist plus the unknown artist check, no release lookup
+	require.Equal(t, 4, len(f.mbCalls)-calls) // one search per artist, one lineup, the unknown artist check, no release lookup
 }
 
 func TestRequestsAreSpaced(t *testing.T) {
