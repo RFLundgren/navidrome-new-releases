@@ -8,7 +8,13 @@ New Releases is a Navidrome plugin. Once a week it asks [MusicBrainz](https://mu
 - **New from your artists**: everything they've released in the last 8 weeks, plus announced albums with a future date.
 - **Lineup changes**: who joined or left the bands in your library in the last two years, and who MusicBrainz lists in the band now.
 
-[Cirque](https://github.com/RFLundgren/Cirque_Release) (0.1.219 or later) and [Cirque Desktop](https://github.com/RFLundgren/Cirque_Desktop_Release) (1.0.43 or later) show both, with cover art from the Cover Art Archive: a **New from your artists** card on Home and a **Missing albums** section on each artist page.
+Where you see them, with cover art from the Cover Art Archive:
+
+| | New from your artists | Missing albums | Latest (new releases and lineup changes) |
+|---|---|---|---|
+| [Cirque](https://github.com/RFLundgren/Cirque_Release) for Android phones and tablets | Home, from 0.1.219 | Artist pages, from 0.1.219 | Artist pages, from 0.1.220 |
+| [Cirque Desktop](https://github.com/RFLundgren/Cirque_Desktop_Release) for Windows | Home, from 1.0.43 | Artist pages, from 1.0.43 | Artist pages, from 1.0.44 |
+| [navidrome_experimental](https://github.com/RFLundgren/navidrome_experimental) web interface (`:develop`, December 2026 or later) | | | Artist pages |
 
 A playlist can only hold songs you own, so the lists aren't playlists. Like [Pulse](https://github.com/RFLundgren/pulse), the plugin keeps a `Releases-Data` playlist for each user and stores the results as JSON in its comment. Other Subsonic apps just see an empty playlist.
 
@@ -156,6 +162,22 @@ Each user's results are in the `comment` of their own playlist named **`Releases
 - **An artist is missing from the results.** They need a MusicBrainz artist ID in the tags, and at least as many albums as Minimum Albums Owned. Artists without an ID are listed in `artistsWithoutMbid`.
 - **An album you own shows as missing.** Its title in your tags is too different from MusicBrainz's. Tag it with Picard (which writes the release ID) and the next scan will match it.
 - **The scan is slow or the log shows retries.** MusicBrainz is busy. The plugin waits and retries, and keeps last week's answer for any artist it couldn't check.
+
+## Release notes
+
+### 0.2.1
+
+- **Fixed: artists missing from the results when MusicBrainz was busy.** Requests are now really spaced out, using the server's task queue, and an artist MusicBrainz was too busy to answer for is tried up to seven more times. The scan is slower than before because of this.
+- When an artist still can't be checked, last week's answer is kept.
+
+### 0.2.0
+
+- **Lineup changes:** who joined or left each band, and who MusicBrainz lists in it now. Two new settings: Include Lineup Changes and Lineup Changes Window.
+- Albums announced with only a year now count as upcoming.
+
+### 0.1.0
+
+- First release: missing albums and new releases from MusicBrainz.
 
 ## Building from source
 
